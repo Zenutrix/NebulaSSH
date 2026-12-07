@@ -1,4 +1,3 @@
-Seitenleiste springt nach dem Ziehen nicht mehr auf die alte Breite zurück
-Das X am Tab schließt jetzt zuverlässig, auch nach einer fehlgeschlagenen Verbindung
-Fehlgeschlagene oder getrennte Verbindung: Leiste oben im Terminal mit Fehlergrund, „Neu verbinden“ und „Tab schließen“
-Anmelde-Auswahl in schmaler Seitenleiste wird nicht mehr abgekürzt
+Markieren im Terminal: Die Markierung beginnt jetzt genau an dem Zeichen, auf das geklickt wurde
+Markieren über das Zeilenende hinaus nimmt die ganze Zeile mit
+Beim Markieren am oberen oder unteren Rand scrollt das Terminal gleichmäßig statt sprunghaft

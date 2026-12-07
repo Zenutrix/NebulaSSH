@@ -78,6 +78,8 @@ pub struct Terminal {
     cell: egui::Vec2,
     selecting: bool,
     scroll_accum: f32,
+    /// Zeitpunkt des letzten automatischen Scrollens beim Markieren am Rand
+    edge_scroll_at: f64,
     /// Vom Server gesetzter Fenstertitel (OSC 0/2)
     pub title: Option<String>,
 }
@@ -123,6 +125,7 @@ impl Terminal {
             cell: vec2(8.0, 17.0),
             selecting: false,
             scroll_accum: 0.0,
+            edge_scroll_at: 0.0,
             title: None,
         }
     }
@@ -236,7 +239,12 @@ impl Terminal {
         let inner = rect.shrink(PAD);
 
         // Zellgröße aus der Schrift bestimmen
-        let (cw, ch) = ui.fonts_mut(|f| (f.glyph_width(&view.font, 'M'), f.row_height(&view.font)));
+        // Breite aus einer langen Zeile messen statt aus einem Zeichen: der gezeichnete Text
+        // läuft sonst gegenüber dem Zellraster davon und Markierungen treffen daneben.
+        let (cw, ch) = ui.fonts_mut(|f| {
+            let probe = f.layout_no_wrap("M".repeat(200), view.font.clone(), Color32::WHITE);
+            (probe.size().x / 200.0, f.row_height(&view.font))
+        });
         self.cell = vec2(cw.max(1.0), ch.max(1.0));
         let cols = ((inner.width() / self.cell.x).floor() as usize).max(10);
         let rows = ((inner.height() / self.cell.y).floor() as usize).max(3);
@@ -281,7 +289,8 @@ impl Terminal {
         let y = ((pos.y - inner.top()) / self.cell.y).max(0.0);
         let col = (x as usize).min(self.size.cols - 1);
         let row = (y as usize).min(self.size.rows - 1);
-        let side = if x.fract() > 0.5 { Side::Right } else { Side::Left };
+        // Rechts neben der letzten Spalte zählt die ganze Zeile bis zum Ende mit
+        let side = if x >= self.size.cols as f32 || x.fract() > 0.5 { Side::Right } else { Side::Left };
         let point = alacritty_terminal::term::viewport_to_point(
             display_offset,
             Point::new(row, Column(col)),
@@ -348,17 +357,34 @@ impl Terminal {
                 term.selection = Some(Selection::new(SelectionType::Semantic, point, side));
                 self.selecting = false;
             } else if resp.drag_started() {
-                term.selection = Some(Selection::new(SelectionType::Simple, point, side));
+                // Anfang dort, wo die Taste gedrückt wurde – nicht dort, wo die Maus nach
+                // der Zieh-Schwelle von ein paar Pixeln gerade ist
+                let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+                let (start, start_side) = self.point_at(inner, origin, offset);
+                let mut sel = Selection::new(SelectionType::Simple, start, start_side);
+                sel.update(point, side);
+                term.selection = Some(sel);
                 self.selecting = true;
             } else if resp.dragged() && self.selecting {
                 if let Some(sel) = term.selection.as_mut() {
                     sel.update(point, side);
                 }
-                // Am Rand automatisch scrollen
-                if pos.y < inner.top() {
-                    term.scroll_display(Scroll::Delta(1));
+                // Am Rand automatisch scrollen – gebremst, je weiter draußen desto schneller
+                let beyond = if pos.y < inner.top() {
+                    inner.top() - pos.y
                 } else if pos.y > inner.bottom() {
-                    term.scroll_display(Scroll::Delta(-1));
+                    pos.y - inner.bottom()
+                } else {
+                    0.0
+                };
+                if beyond > 0.0 {
+                    let now = ui.input(|i| i.time);
+                    let interval = (0.12 - beyond as f64 * 0.002).max(0.02);
+                    if now - self.edge_scroll_at >= interval {
+                        self.edge_scroll_at = now;
+                        term.scroll_display(Scroll::Delta(if pos.y < inner.top() { 1 } else { -1 }));
+                    }
+                    ui.ctx().request_repaint();
                 }
             }
         }
